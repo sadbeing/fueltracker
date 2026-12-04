@@ -67,14 +67,15 @@ export default function App() {
   useEffect(() => { load(); }, [load]);
   if (!s) return <main><p className="mu">Loading…</p></main>;
   if (!s.user) return <Auth reload={load} />;
-  const tabs = ["Today", "Months", "Garage"];
+  const tabs = ["Today", "Mileage", "Months", "Garage"];
   return (
     <>
       <main>
         <div className="fade" key={tab}>
-          {tab === 0 && <Home s={s} reload={load} wide={wide} />}
-          {tab === 1 && <Months s={s} setTab={setTab} wide={wide} />}
-          {tab === 2 && <Garage s={s} reload={load} wide={wide} />}
+          {tab === 0 && <Home s={s} reload={load} wide={wide} setTab={setTab} />}
+          {tab === 1 && <MileageTab s={s} reload={load} wide={wide} />}
+          {tab === 2 && <Months s={s} wide={wide} />}
+          {tab === 3 && <Garage s={s} reload={load} wide={wide} />}
         </div>
       </main>
       <nav aria-label="Main" style={{ "--i": tab }}>
@@ -118,7 +119,7 @@ function PriceBoard({ price }) {
   );
 }
 
-function Home({ s, reload, wide }) {
+function Home({ s, reload, wide, setTab }) {
   const { vehicles, price } = s;
   const [vid, setVid] = useState(s.fills[0]?.vehicle_id ?? vehicles[0]?.id);
   if (!vehicles.length) return (
@@ -140,7 +141,13 @@ function Home({ s, reload, wide }) {
       ))}
     </div>
   );
-  const asks = <Mileage s={s} v={v} reload={reload} />;
+  const last = s.readings.find((r) => r.vehicle_id === v.id);
+  const ago = last ? Math.round((Date.parse(s.today) - Date.parse(last.d)) / 864e5) : null;
+  const asks = (last == null || ago >= 30) ? (
+    <button className="nudge" onClick={() => { setTab(1); window.scrollTo(0, 0); }}>
+      <span><b>{last == null ? "Start tracking mileage" : "Update your mileage"}</b><small>{last == null ? "Enter your odometer to see km per litre" : `Last entered ${ago} days ago`}</small></span><span aria-hidden="true">›</span>
+    </button>
+  ) : null;
   const fill = <FillForm s={s} v={v} reload={reload} />, oil = <OilCard v={v} reload={reload} />, recent = <Recent s={s} reload={reload} />;
   return (
     <>
@@ -205,16 +212,17 @@ function FillForm({ s, v, reload }) {
   const cap = tankOf(v), p = price?.[v.fuel];
   const [pid, setPid] = useState(fills[0]?.pay_id ?? pay[0]?.id);
   const [lraw, setLraw] = useState(10);
-  const [level, setLevel] = useState(1);
-  const [odo, setOdo] = useState("");
+  const [mode, setMode] = useState("L"); // enter litres or rupees; the other is worked out from the price
+  const [rraw, setRraw] = useState("");
   const [custom, setCustom] = useState("");
   const [d, setD] = useState(s.today);
   const [saved, setSaved] = useState(null);
   const [ferr, setFerr] = useState("");
   const [err, run] = useAction(reload);
-  const litres = Math.max(0, +lraw || 0);
   const unit = +custom || p || 0;
-  const total = Math.round(litres * unit);
+  const rupees = Math.max(0, +rraw || 0);
+  const litres = mode === "Rs" ? (unit ? rupees / unit : 0) : Math.max(0, +lraw || 0);
+  const total = mode === "Rs" ? Math.round(rupees) : Math.round(litres * unit);
   const shown = useTween(total);
   const set = (n) => { setSaved(null); setLraw(Math.round(Math.max(0, n) * 100) / 100); };
   const quick = [5, 10, 20, 30].filter((n) => n < cap).concat(cap);
@@ -223,12 +231,26 @@ function FillForm({ s, v, reload }) {
       e.preventDefault();
       setFerr("");
       try {
-        const r = await api("fill", "POST", { vehicle_id: v.id, litres, pay_id: pid, price: custom, d, odo, level: odo ? level : "" });
-        setOdo(""); setSaved({ id: r.id, litres, total, d, pay: pay.find((x) => x.id === pid)?.name });
+        const r = await api("fill", "POST", { vehicle_id: v.id, litres, pay_id: pid, price: custom, d });
+        setSaved({ id: r.id, litres, total, d, pay: pay.find((x) => x.id === pid)?.name });
         await reload();
       } catch (x) { setFerr(x.message); }
     }}>
-      <h2>Add fuel</h2>
+      <div className="row" style={{ alignItems: "center" }}>
+        <h2>Add fuel</h2>
+        <div className="seg" style={{ minWidth: 190 }} role="group" aria-label="Enter by">
+          <button type="button" aria-pressed={mode === "L"} onClick={() => { setSaved(null); setMode("L"); }}>Litres</button>
+          <button type="button" aria-pressed={mode === "Rs"} onClick={() => { setSaved(null); setMode("Rs"); }}>Rupees</button>
+        </div>
+      </div>
+      {mode === "Rs" ? (
+        <>
+          <div style={{ textAlign: "center" }}><input className="lit" type="number" inputMode="decimal" step="any" min="0" aria-label="Rupees" placeholder="0" value={rraw} onChange={(e) => { setSaved(null); setRraw(e.target.value); }} /><div className="mu">rupees of {v.fuel}</div></div>
+          <div className="quick" role="group" aria-label="Quick amounts">
+            {[500, 1000, 2000, 3000, 5000].map((n) => <button type="button" key={n} className="pill" aria-pressed={rupees === n} onClick={() => { setSaved(null); setRraw(String(n)); }}>{n >= 1000 ? n / 1000 + "k" : n}</button>)}
+          </div>
+        </>
+      ) : (<>
       <div className="step">
         <button type="button" aria-label="One litre less" onClick={() => set(litres - 1)}>−</button>
         <div style={{ minWidth: 0, textAlign: "center" }}><input className="lit" type="number" inputMode="decimal" step="any" min="0" max="500" aria-label="Litres" value={lraw} onChange={(e) => { setSaved(null); setLraw(e.target.value); }} onBlur={() => setLraw(litres)} /><div className="mu">litres of {v.fuel}</div></div>
@@ -245,18 +267,15 @@ function FillForm({ s, v, reload }) {
       <div className="quick" role="group" aria-label="Quick litres">
         {quick.map((n, i) => <button type="button" key={n} className="pill" aria-pressed={litres === n} onClick={() => set(n)}>{i === quick.length - 1 ? "Full tank" : n + " L"}</button>)}
       </div>
-      <div className="cost"><span>{unit ? `At Rs ${unit} a litre` : "Enter the price per litre"}</span><b>Rs {num(shown)}</b></div>
+      </>)}
+      <div className="cost"><span>{unit ? `At Rs ${unit} a litre` : "Enter the price per litre"}</span><b>{mode === "Rs" ? `${n2(litres)} L` : `Rs ${num(shown)}`}</b></div>
       <div style={{ display: "grid", gap: 8 }}>
         <div className="mu" style={{ fontWeight: 500 }}>Paid with</div>
         <div className="pills" role="group" aria-label="Paid with">
           {pay.map((m) => <button type="button" key={m.id} className="pill" aria-pressed={m.id === pid} onClick={() => setPid(m.id)}>{m.name}</button>)}
         </div>
       </div>
-      <div className="grid2">
-        <label className="when">Date of fill<input type="date" value={d} max={s.today} onChange={(e) => setD(e.target.value || s.today)} required /></label>
-        <label>Odometer (optional)<input type="number" inputMode="decimal" step="any" min="0" placeholder="km" value={odo} onChange={(e) => setOdo(e.target.value)} /></label>
-      </div>
-      {odo !== "" && <TankLevel label="Tank level after filling" value={level} onChange={setLevel} />}
+      <label className="when">Date of fill<input type="date" value={d} max={s.today} onChange={(e) => setD(e.target.value || s.today)} required /></label>
       <details>
         <summary>Pump price different? Change it</summary>
         <label>Price per litre (Rs)<input type="number" inputMode="decimal" step="0.01" min="0" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={p ?? ""} /></label>
@@ -267,7 +286,7 @@ function FillForm({ s, v, reload }) {
           <div className="top"><Check s={32} /><div><b>Fuel added</b><p className="mu" style={{ color: "#3E4F44" }}>{saved.d === s.today ? "Today" : day(saved.d)} · {n2(saved.litres)} L of {v.fuel} · {rs(saved.total)}{saved.pay ? ` · ${saved.pay}` : ""}</p></div></div>
           <div className="grid2">
             <button type="button" className="btn soft sm" onClick={async () => { await run(() => api("fill/" + saved.id, "DELETE")); setSaved(null); }}>Undo</button>
-            <button type="button" className="btn sm" onClick={() => { setSaved(null); setLraw(""); setD(s.today); }}>Add more fuel</button>
+            <button type="button" className="btn sm" onClick={() => { setSaved(null); setLraw(""); setRraw(""); setD(s.today); }}>Add more fuel</button>
           </div>
         </div>
       ) : <button className="btn" disabled={!litres}>Add fuel</button>}
@@ -328,15 +347,18 @@ function Recent({ s, reload }) {
   );
 }
 
-function Months({ s, setTab, wide }) {
+function Months({ s, wide }) {
   const [sel, setSel] = useState(null);
   if (!s.months.length) return <><h1>Months</h1><div className="empty">Add a fill-up and your monthly slip shows up here.</div></>;
   const m = s.months.find((x) => x.m === sel) || s.months[0];
   const names = Object.fromEntries(s.vehicles.map((v) => [v.id, vname(v)]));
   const pays = Object.fromEntries(s.pay.map((p) => [p.id, p.name]));
-  const byDay = {};
-  s.fills.filter((f) => f.d.startsWith(m.m)).forEach((f) => (byDay[f.d] ||= []).push(f));
-  const dayRows = Object.entries(byDay).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  const allow = s.user.allow || 0;
+  const co = (f) => /company/i.test(pays[f.pay_id] || "");
+  const mf = s.fills.filter((f) => f.d.startsWith(m.m)).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : b.id - a.id));
+  const coL = mf.filter(co).reduce((a, f) => a + f.litres, 0);
+  const mine = mf.filter((f) => !co(f)), mineL = mine.reduce((a, f) => a + f.litres, 0), mineRs = mine.reduce((a, f) => a + f.litres * f.price, 0);
+  const coOf = (mm) => s.fills.filter((f) => f.d.startsWith(mm) && co(f)).reduce((a, f) => a + f.litres, 0);
   const receipt = (
     <article className="receipt" aria-label={`${monthName(m.m)} summary`}>
       <div className="zig t" />
@@ -350,6 +372,12 @@ function Months({ s, setTab, wide }) {
           <div><b>{m.km ? num(m.km) : "—"}</b><span>{m.km ? "km driven" : "km not tracked"}</span></div>
           <div><b>{m.kmpl ? n1(m.kmpl) : "—"}</b><span>km per litre</span></div>
         </div>
+        {(allow > 0 || coL > 0) && (
+          <div style={{ display: "grid", gap: 8 }}>
+            {allow > 0 && <><div className="leader"><span>Company litres left</span><i /><b>{n1(Math.max(0, allow - coL))} of {num(allow)} L</b></div><div className="prog" role="img" aria-label={`${n1(coL)} of ${num(allow)} litres used`}><i style={{ width: Math.min(100, (coL / allow) * 100) + "%" }} /></div></>}
+            <div className="leader"><span>Paid by me</span><i /><b>{n1(mineL)} L · {rs(mineRs)}</b></div>
+          </div>
+        )}
         {m.rskm ? <p>That's Rs {n1(m.rskm)} for every km.</p> : <p className="mu">Add your mileage to see your cost per km.</p>}
         <div className="mono" style={{ display: "grid", gap: 7 }}>
           <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>By vehicle</b>
@@ -367,40 +395,49 @@ function Months({ s, setTab, wide }) {
   );
   const more = (
     <>
-  <section className="tonal days">
-          <h2>Day by day</h2>
-          {dayRows.length ? dayRows.map(([dd, list]) => (
-            <div key={dd} className="dayrow">
-              <div className="leader"><b>{dd === s.today ? "Today" : day(dd)}</b><i /><b>{rs(list.reduce((a, f) => a + f.litres * f.price, 0))}</b></div>
-              {list.map((f) => <div key={f.id} className="mu" style={{ fontSize: 13 }}>{names[f.vehicle_id] || "Removed vehicle"} · {n2(f.litres)} L · {pays[f.pay_id] || "Other"}</div>)}
-            </div>
-          )) : <p className="mu">No fills in this month.</p>}
-        </section>
-  
-      <Economy s={s} setTab={setTab} />
-
-        <section className="tonal">
-          <h2>All months</h2>
-          {s.months.map((x) => <button key={x.m} className="leader" style={{ background: "none", border: 0, padding: 0, minHeight: 44, textAlign: "left" }} onClick={() => { setSel(x.m); window.scrollTo(0, 0); }}><b>{monthName(x.m)}</b><i /><span>{n1(x.litres)} L · {rs(x.spend)}</span></button>)}
-        </section>
+      <section className="tonal">
+        <h2>Entries this month</h2>
+        {mf.length ? (
+          <div className="tw"><table className="tbl">
+            <thead><tr><th>Date</th><th>Car</th><th className="r">Litres</th><th className="r">Rs</th><th>Paid by</th></tr></thead>
+            <tbody>{mf.map((f) => <tr key={f.id}><td>{day(f.d).slice(4)}</td><td>{names[f.vehicle_id] || "Removed"}</td><td className="r">{n2(f.litres)}</td><td className="r">{num(f.litres * f.price)}</td><td>{pays[f.pay_id] || "Other"}</td></tr>)}</tbody>
+          </table></div>
+        ) : <p className="mu">No fills in this month.</p>}
+      </section>
+      <section className="tonal">
+        <h2>Month history</h2>
+        <div className="tw"><table className="tbl">
+          <thead><tr><th>Month</th><th className="r">Total L</th><th className="r">Total Rs</th>{allow > 0 && <th className="r">Company L</th>}</tr></thead>
+          <tbody>{s.months.map((x) => <tr key={x.m} className={x.m === m.m ? "sel" : ""} onClick={() => { setSel(x.m); window.scrollTo(0, 0); }} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setSel(x.m)}><td>{monthName(x.m)}</td><td className="r">{n1(x.litres)}</td><td className="r">{num(x.spend)}</td>{allow > 0 && <td className="r">{n1(coOf(x.m))}</td>}</tr>)}</tbody>
+        </table></div>
+      </section>
     </>
   );
   return (
     <>
-      <div className="head"><h1>Months</h1><p className="mu">{m.m === s.months[0].m ? "Latest slip" : "Earlier slip"}</p></div>
+      <div className="head"><h1>Months</h1><p className="mu">{m.m === s.months[0].m ? "Tap a month in the history to switch" : "Earlier month"}</p></div>
       <Cols wide={wide} a={receipt} b={<>{more}</>} flat={<>{receipt}{more}</>} />
     </>
   );
 }
 
+function MileageTab({ s, reload, wide }) {
+  const [vid, setVid] = useState(s.fills[0]?.vehicle_id ?? s.vehicles[0]?.id);
+  if (!s.vehicles.length) return <><h1>Mileage</h1><div className="empty">Add a vehicle in Garage first.</div></>;
+  const v = s.vehicles.find((x) => x.id === vid) || s.vehicles[0];
+  return (
+    <>
+      <div className="head"><h1>Mileage</h1></div>
+      {s.vehicles.length > 1 && <div className="pills" role="group" aria-label="Vehicle">{s.vehicles.map((x) => <button key={x.id} className="pill" aria-pressed={x.id === v.id} onClick={() => setVid(x.id)}>{x.plate || x.model}</button>)}</div>}
+      <Cols wide={wide} a={<Mileage s={s} v={v} reload={reload} />} b={<Economy s={s} v={v} />} />
+    </>
+  );
+}
+
 const PERIODS = [["last", "Last update"], ["this", "This month"], ["prev", "Last month"], ["90", "90 days"], ["all", "All"], ["custom", "Custom"]];
-function Economy({ s, setTab }) {
-  const withData = s.vehicles.find((v) => s.readings.some((r) => r.vehicle_id === v.id));
-  const [vid, setVid] = useState((withData || s.vehicles[0])?.id);
+function Economy({ s, v }) {
   const [key, setKey] = useState("last");
   const [cf, setCf] = useState(addDays(s.today, -29)), [ct, setCt] = useState(s.today);
-  const v = s.vehicles.find((x) => x.id === vid) || s.vehicles[0];
-  if (!v) return null;
   const rd = s.readings.filter((r) => r.vehicle_id === v.id), fl = s.fills.filter((f) => f.vehicle_id === v.id);
   const range = key === "custom" ? [cf, ct] : period(key, s.today, rd, fl, tankOf(v));
   const cap = tankOf(v);
@@ -410,7 +447,6 @@ function Economy({ s, setTab }) {
   return (
     <section className="dark eco">
       <div className="row"><h2>Km per litre</h2></div>
-      {s.vehicles.length > 1 && <div className="pills" role="group" aria-label="Vehicle">{s.vehicles.map((x) => <button key={x.id} className="chipbtn" aria-pressed={x.id === v.id} onClick={() => setVid(x.id)}>{x.plate || x.model}</button>)}</div>}
       <div className="pills" role="group" aria-label="Period">{PERIODS.map(([k, l]) => <button key={k} className="chipbtn" aria-pressed={k === key} onClick={() => setKey(k)}>{l}</button>)}</div>
       {key === "custom" && <div className="grid2"><input className="gin" type="date" aria-label="From" value={cf} max={ct} onChange={(e) => setCf(e.target.value)} /><input className="gin" type="date" aria-label="To" value={ct} min={cf} max={s.today} onChange={(e) => setCt(e.target.value)} /></div>}
       {rd.length ? (
@@ -432,7 +468,7 @@ function Economy({ s, setTab }) {
           )}
         </>
       ) : (
-        <div className="glass big"><div className="rate">—</div><button className="btn glass sm" style={{ justifySelf: "start" }} onClick={() => { setTab(0); window.scrollTo(0, 0); }}>+ Add mileage</button></div>
+        <div className="glass big"><div className="rate">—</div></div>
       )}
     </section>
   );
@@ -513,6 +549,7 @@ function Garage({ s, reload, wide }) {
         </form>
       </section>
 
+      <Allowance user={s.user} run={run} />
       <Notify vapid={s.push} />
       {err && <p className="err" role="alert">{err}</p>}
       <section className="tonal">
@@ -532,6 +569,20 @@ function Garage({ s, reload, wide }) {
         </div>
       )}
     </>
+  );
+}
+
+function Allowance({ user, run }) {
+  const [n, setN] = useState(user.allow || "");
+  return (
+    <section className="tonal">
+      <h2>Company fuel allowance</h2>
+      <p className="mu">Litres your company pays for each month. Fills paid with a method named "Company" count against it.</p>
+      <form style={{ display: "flex", gap: 10 }} onSubmit={(e) => { e.preventDefault(); run(() => api("allow", "POST", { litres: n })); }}>
+        <input aria-label="Litres per month" type="number" inputMode="decimal" min="0" placeholder="Litres per month" value={n} onChange={(e) => setN(e.target.value)} />
+        <button className="btn sm">Save</button>
+      </form>
+    </section>
   );
 }
 

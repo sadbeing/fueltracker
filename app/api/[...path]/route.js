@@ -40,7 +40,7 @@ const syncOdo = (id) => q("update vehicles set odo=coalesce((select odo from odo
 
 async function state(uid) {
   const t = today();
-  const [user] = await q("select id, username from users where id=$1", [uid]);
+  const [user] = await q("select id, username, allow from users where id=$1", [uid]);
   const vs = await q("select * from vehicles where user_id=$1 order by id", [uid]);
   const pay = await q("select id, name from pay where user_id=$1 order by id", [uid]);
   const fills = await q("select * from fills where user_id=$1 order by d desc, id desc", [uid]);
@@ -132,6 +132,11 @@ export async function POST(req, { params }) {
     if (odo !== null) { const e = await addReading(v, d, odo, lvl(body.level)); if (e) return bad(e); }
     const [nf] = await q("insert into fills(user_id,vehicle_id,d,litres,price,pay_id) values($1,$2,$3,$4,$5,$6) returning id", [uid, v.id, d, litres, pr, pay?.id ?? null]);
     return out({ ok: true, id: nf.id });
+  }
+  if (a === "allow") {
+    const n = num(body.litres);
+    await q("update users set allow=$1 where id=$2", [n || null, uid]);
+    return out({ ok: true });
   }
   if (a === "odo") {
     const v = await owns(uid, body.vehicle_id), odo = num(body.odo), t = today();
