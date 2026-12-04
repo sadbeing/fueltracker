@@ -160,7 +160,7 @@ nav .ind{width:calc((100% - 12px)/var(--n,4))}
 .tw{overflow-x:auto;margin:0 -4px}
 .tbl{width:100%;border-collapse:collapse;font-size:14px}
 .tbl th{text-align:left;font-weight:500;color:var(--mu);padding:6px 6px 8px;border-bottom:1.5px solid #C3CABC;white-space:nowrap}
-.tbl td{padding:11px 6px;border-bottom:1px solid #D5DACF;white-space:nowrap}
+.tbl td{padding:11px 6px;border-bottom:1px solid #D5DACF}.tbl td.r{white-space:nowrap}
 .tbl .r{text-align:right}
 .tbl tr.sel td{font-weight:600}.tbl tbody tr[tabindex]{cursor:pointer}.tbl tbody tr[tabindex]:hover td{background:rgba(255,255,255,.5)}
 @media (min-width:1024px){nav{max-width:560px}}

@@ -181,7 +181,7 @@ function Mileage({ s, v, reload }) {
   return (
     <section className="tonal">
       <div className="row" style={{ alignItems: "center" }}>
-        <h2>Mileage</h2>
+        <h2>Update mileage</h2>
         {last == null ? <span className="tag mid">Start tracking</span> : ago >= 30 ? <span className="tag mid">Update due</span> : <span className="mu">{ago === 0 ? "Updated today" : `Updated ${ago} day${ago === 1 ? "" : "s"} ago`}</span>}
       </div>
       <form style={{ display: "grid", gap: 10 }} onSubmit={async (e) => { e.preventDefault(); setDone(false); if (await run(() => api("odo", "POST", { vehicle_id: v.id, odo, d, level }))) { setDone(true); setOdo(""); setD(s.today); setLevel(null); } }}>
