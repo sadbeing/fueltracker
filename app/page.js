@@ -13,7 +13,20 @@ const n1 = (x) => (Math.round(x * 10) / 10).toLocaleString("en-PK");
 const rs = (x) => "Rs " + num(x);
 const monthName = (m) => new Date(m + "-01T00:00:00Z").toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
 const vname = (v) => `${v.make} ${v.model}`;
+const day = (d) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const tankOf = (v) => v.tank || (v.kind === "bike" ? 12 : 40);
+
+// two-column layout on desktop; one column (original order) on phones
+function useWide() {
+  const [w, setW] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)"), f = () => setW(mq.matches);
+    f(); mq.addEventListener("change", f);
+    return () => mq.removeEventListener("change", f);
+  }, []);
+  return w;
+}
+const Cols = ({ wide, a, b, flat }) => wide ? <div className="cols"><div className="col main-col">{a}</div><div className="col">{b}</div></div> : <>{flat || <>{a}{b}</>}</>;
 
 function useAction(reload) {
   const [err, setErr] = useState("");
@@ -47,6 +60,7 @@ const Check = ({ s = 28 }) => (
 export default function App() {
   const [s, setS] = useState(null);
   const [tab, setTab] = useState(0);
+  const wide = useWide();
   const load = useCallback(async () => setS(await api("state")), []);
   useEffect(() => { load(); }, [load]);
   if (!s) return <main><p className="mu">Loading…</p></main>;
@@ -56,9 +70,9 @@ export default function App() {
     <>
       <main>
         <div className="fade" key={tab}>
-          {tab === 0 && <Home s={s} reload={load} />}
-          {tab === 1 && <Months s={s} />}
-          {tab === 2 && <Garage s={s} reload={load} />}
+          {tab === 0 && <Home s={s} reload={load} wide={wide} />}
+          {tab === 1 && <Months s={s} setTab={setTab} wide={wide} />}
+          {tab === 2 && <Garage s={s} reload={load} wide={wide} />}
         </div>
       </main>
       <nav aria-label="Main" style={{ "--i": tab }}>
@@ -102,7 +116,7 @@ function PriceBoard({ price }) {
   );
 }
 
-function Home({ s, reload }) {
+function Home({ s, reload, wide }) {
   const { vehicles, price } = s;
   const [vid, setVid] = useState(s.fills[0]?.vehicle_id ?? vehicles[0]?.id);
   if (!vehicles.length) return (
@@ -112,23 +126,24 @@ function Home({ s, reload }) {
     </>
   );
   const v = vehicles.find((x) => x.id === vid) || vehicles[0];
+  const price_ = <PriceBoard price={price} />;
+  const keys = (
+    <div className="keys" role="group" aria-label="Vehicle">
+      {vehicles.map((x) => (
+        <button key={x.id} className="key" aria-pressed={x.id === v.id} aria-label={`${vname(x)}, ${x.fuel}`} onClick={() => setVid(x.id)}>
+          {x.id === v.id && <span className="live" />}
+          <b>{x.plate || x.model}</b>
+          <small><span className="badge">{x.fuel.toUpperCase()}</span>{x.model}</small>
+        </button>
+      ))}
+    </div>
+  );
+  const asks = vehicles.filter((x) => x.askKm).map((x) => <AskKm key={x.id} v={x} m={s.askMonth} reload={reload} />);
+  const fill = <FillForm s={s} v={v} reload={reload} />, oil = <OilCard v={v} reload={reload} />, recent = <Recent s={s} reload={reload} />;
   return (
     <>
       <div className="head"><h1>Today</h1><p className="mu">{new Date(s.today + "T00:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" })}</p></div>
-      <PriceBoard price={price} />
-      <div className="keys" role="group" aria-label="Vehicle">
-        {vehicles.map((x) => (
-          <button key={x.id} className="key" aria-pressed={x.id === v.id} aria-label={`${vname(x)}, ${x.fuel}`} onClick={() => setVid(x.id)}>
-            {x.id === v.id && <span className="live" />}
-            <b>{x.plate || x.model}</b>
-            <small><span className="badge">{x.fuel.toUpperCase()}</span>{x.model}</small>
-          </button>
-        ))}
-      </div>
-      {vehicles.filter((x) => x.askKm).map((x) => <AskKm key={x.id} v={x} m={s.askMonth} reload={reload} />)}
-      <FillForm s={s} v={v} reload={reload} />
-      <OilCard v={v} reload={reload} />
-      <Recent s={s} reload={reload} />
+      <Cols wide={wide} a={<>{asks}{fill}</>} b={<>{price_}{keys}{oil}{recent}</>} flat={<>{price_}{keys}{asks}{fill}{oil}{recent}</>} />
     </>
   );
 }
@@ -162,6 +177,7 @@ function FillForm({ s, v, reload }) {
   const [pid, setPid] = useState(fills[0]?.pay_id ?? pay[0]?.id);
   const [litres, setLitres] = useState(10);
   const [custom, setCustom] = useState("");
+  const [d, setD] = useState(s.today);
   const [saved, setSaved] = useState(null);
   const [ferr, setFerr] = useState("");
   const [err, run] = useAction(reload);
@@ -175,8 +191,8 @@ function FillForm({ s, v, reload }) {
       e.preventDefault();
       setFerr("");
       try {
-        const r = await api("fill", "POST", { vehicle_id: v.id, litres, pay_id: pid, price: custom });
-        setSaved({ id: r.id, litres, total, pay: pay.find((x) => x.id === pid)?.name });
+        const r = await api("fill", "POST", { vehicle_id: v.id, litres, pay_id: pid, price: custom, d });
+        setSaved({ id: r.id, litres, total, d, pay: pay.find((x) => x.id === pid)?.name });
         await reload();
       } catch (x) { setFerr(x.message); }
     }}>
@@ -204,6 +220,7 @@ function FillForm({ s, v, reload }) {
           {pay.map((m) => <button type="button" key={m.id} className="pill" aria-pressed={m.id === pid} onClick={() => setPid(m.id)}>{m.name}</button>)}
         </div>
       </div>
+      <label className="when">Date of fill<input type="date" value={d} max={s.today} onChange={(e) => setD(e.target.value || s.today)} required /></label>
       <details>
         <summary>Pump price different? Change it</summary>
         <label>Price per litre (Rs)<input type="number" inputMode="decimal" step="0.01" min="0" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={p ?? ""} /></label>
@@ -211,10 +228,10 @@ function FillForm({ s, v, reload }) {
       {(ferr || err) && <p className="err" role="alert">{ferr || err}</p>}
       {saved ? (
         <div className="ok" role="status">
-          <div className="top"><Check s={32} /><div><b>Fuel added</b><p className="mu" style={{ color: "#3E4F44" }}>{saved.litres.toFixed(1)} L of {v.fuel} · {rs(saved.total)}{saved.pay ? ` · ${saved.pay}` : ""}</p></div></div>
+          <div className="top"><Check s={32} /><div><b>Fuel added</b><p className="mu" style={{ color: "#3E4F44" }}>{saved.d === s.today ? "Today" : day(saved.d)} · {saved.litres.toFixed(1)} L of {v.fuel} · {rs(saved.total)}{saved.pay ? ` · ${saved.pay}` : ""}</p></div></div>
           <div className="grid2">
             <button type="button" className="btn soft sm" onClick={async () => { await run(() => api("fill/" + saved.id, "DELETE")); setSaved(null); }}>Undo</button>
-            <button type="button" className="btn sm" onClick={() => { setSaved(null); setLitres(0); }}>Add more fuel</button>
+            <button type="button" className="btn sm" onClick={() => { setSaved(null); setLitres(0); setD(s.today); }}>Add more fuel</button>
           </div>
         </div>
       ) : <button className="btn" disabled={!litres}>Add fuel</button>}
@@ -267,7 +284,7 @@ function Recent({ s, reload }) {
       {!s.fills.length && <div className="empty">No fills yet. Add fuel above and it shows up here.</div>}
       {s.fills.slice(0, 8).map((f) => (
         <div key={f.id}>
-          <div className="leader"><b>{f.d.slice(5).split("-").reverse().join("/")} · {names[f.vehicle_id]}</b><i /><b>{rs(f.litres * f.price)}</b></div>
+          <div className="leader"><b>{f.d === s.today ? "Today" : day(f.d)} · {names[f.vehicle_id]}</b><i /><b>{rs(f.litres * f.price)}</b></div>
           <div className="row mu" style={{ fontSize: 13 }}><span>{n1(f.litres)} litres · {pays[f.pay_id] || "Other"}</span><button className="link" style={{ minHeight: 32 }} onClick={() => confirm("Delete this fill?") && run(() => api("fill/" + f.id, "DELETE"))}>Delete</button></div>
         </div>
       ))}
@@ -275,7 +292,7 @@ function Recent({ s, reload }) {
   );
 }
 
-function Months({ s }) {
+function Months({ s, setTab, wide }) {
   const [sel, setSel] = useState(null);
   if (!s.months.length) return <><h1>Months</h1><div className="empty">Add a fill-up and your monthly slip shows up here.</div></>;
   const m = s.months.find((x) => x.m === sel) || s.months[0];
@@ -284,64 +301,89 @@ function Months({ s }) {
   const avg = chart.length ? chart.reduce((a, x) => a + x.kmpl, 0) / chart.length : 0;
   const max = Math.max(1, ...chart.map((x) => x.kmpl)) * 1.15;
   const cm = chart.find((x) => x.m === m.m);
-  const [yy, mm] = m.m.split("-");
+  const pays = Object.fromEntries(s.pay.map((p) => [p.id, p.name]));
+  const byDay = {};
+  s.fills.filter((f) => f.d.startsWith(m.m)).forEach((f) => (byDay[f.d] ||= []).push(f));
+  const dayRows = Object.entries(byDay).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  const receipt = (
+    <article className="receipt" aria-label={`${monthName(m.m)} summary`}>
+      <div className="zig t" />
+      <div className="paper">
+        <svg aria-hidden="true" width="100%" height="100%" style={{ inset: 0, opacity: 0.14, mixBlendMode: "multiply" }}><filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" stitchTiles="stitch" /><feColorMatrix values="0 0 0 0 .3  0 0 0 0 .3  0 0 0 0 .25  0 0 0 .9 0" /></filter><rect width="100%" height="100%" filter="url(#grain)" /></svg>
+        <svg aria-hidden="true" width="124" height="124" viewBox="0 0 124 124" style={{ top: 40, right: 10, transform: "rotate(-14deg)", opacity: 0.2, color: "#1E3A29" }}><circle cx="62" cy="62" r="58" fill="none" stroke="currentColor" strokeWidth="3" /><circle cx="62" cy="62" r="40" fill="none" stroke="currentColor" strokeWidth="1.5" /><defs><path id="ring" d="M62 62 m-49 0 a49 49 0 1 1 98 0 a49 49 0 1 1 -98 0" /></defs><text fontSize="11" fontWeight="700" letterSpacing="2.6" fill="currentColor"><textPath href="#ring">PAID · VERIFIED · PAID · VERIFIED ·</textPath></text><text x="62" y="70" textAnchor="middle" fontSize="21" fontWeight="700" fill="currentColor">PAID</text></svg>
+        <div className="row mono mu"><span>{monthName(m.m).toUpperCase()}</span><span>{m.byVeh.length} {m.byVeh.length === 1 ? "VEHICLE" : "VEHICLES"}</span></div>
+        <div><div className="mu">You spent</div><div className="total">{rs(m.spend)}</div></div>
+        <div className="grid3 stats">
+          <div><b>{n1(m.litres)}</b><span>litres</span></div>
+          <div><b>{m.km ? num(m.km) : "—"}</b><span>{m.km ? "km driven" : "km not added"}</span></div>
+          <div><b>{m.kmpl ? n1(m.kmpl) : "—"}</b><span>km per litre</span></div>
+        </div>
+        {m.rskm ? <p>That's Rs {n1(m.rskm)} for every km.</p> : <p className="mu">Add last month's km to see your cost per km.</p>}
+        <div className="mono" style={{ display: "grid", gap: 7 }}>
+          <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>By vehicle</b>
+          {m.byVeh.map((v) => <div className="leader" key={v.id}><span>{(names[v.id] || "Removed").toUpperCase()} {n1(v.litres)}L{v.km ? ` ${num(v.km)}KM` : ""}</span><i /><b>{num(v.spend)}</b></div>)}
+        </div>
+        <div className="mono" style={{ display: "grid", gap: 7 }}>
+          <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>Paid with</b>
+          {Object.entries(m.byPay).map(([k, v]) => <div className="leader" key={k}><span>{k.toUpperCase()}</span><i /><b>{num(v)}</b></div>)}
+        </div>
+        <div className="tear" />
+        <div className="mono mu" style={{ textAlign: "center", fontSize: 12, letterSpacing: ".04em" }}>KEEP THIS SLIP · THANK YOU</div>
+      </div>
+      <div className="zig b" />
+    </article>
+  );
+  const more = (
+    <>
+  <section className="tonal days">
+          <h2>Day by day</h2>
+          {dayRows.length ? dayRows.map(([dd, list]) => (
+            <div key={dd} className="dayrow">
+              <div className="leader"><b>{dd === s.today ? "Today" : day(dd)}</b><i /><b>{rs(list.reduce((a, f) => a + f.litres * f.price, 0))}</b></div>
+              {list.map((f) => <div key={f.id} className="mu" style={{ fontSize: 13 }}>{names[f.vehicle_id] || "Removed vehicle"} · {n1(f.litres)} L · {pays[f.pay_id] || "Other"}</div>)}
+            </div>
+          )) : <p className="mu">No fills in this month.</p>}
+        </section>
+  
+        <section className="dark">
+          <div className="row"><h2>Km per litre</h2>{chart.length > 0 && <span style={{ fontSize: 13, color: "#C9D8C6" }}>Tap a month</span>}</div>
+          {chart.length ? (
+            <>
+              <div className="glass" role="status">
+                <b>{monthName(m.m)}</b>
+                <div style={{ fontSize: 14, color: "#E1ECDF" }}>{n1(m.litres)} litres · {m.km ? num(m.km) + " km" : "no km yet"}{cm ? ` · ${n1(cm.kmpl)} km per litre` : ""}</div>
+                {cm && <div style={{ fontSize: 13, color: "#C9D8C6" }}>{Math.abs(cm.kmpl - avg) < 0.05 ? "Right on your average" : `${n1(Math.abs(cm.kmpl - avg))} ${cm.kmpl > avg ? "above" : "below"} your average`}</div>}
+              </div>
+              <div role="group" aria-label="Months">
+                {chart.map((x) => (
+                  <button key={x.m} className="bar" aria-pressed={x.m === m.m} aria-label={`${monthName(x.m)}, ${n1(x.kmpl)} km per litre`} onClick={() => setSel(x.m)}>
+                    <span>{new Date(x.m + "-01T00:00:00Z").toLocaleString("en", { month: "short", timeZone: "UTC" })}</span>
+                    <span className="t"><i style={{ width: (x.kmpl / max) * 100 + "%" }} /><u style={{ left: (avg / max) * 100 + "%" }} /></span>
+                    <span>{n1(x.kmpl)}</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#C9D8C6" }}><span style={{ width: 18, borderTop: "1.5px dashed rgba(255,255,255,.7)" }} />Your average, {n1(avg)} km per litre</div>
+            </>
+          ) : (
+            <div style={{ display: "grid", gap: 10, color: "#C9D8C6" }}>
+              <p style={{ color: "#fff" }}>How far does your car or bike go on one litre? That is km driven divided by litres filled.</p>
+              <p>To work it out we need the km you drove in a month. The Today tab asks "How far did you drive…?" once a month. Enter it there and one bar per month shows up here.</p>
+              <button className="btn glass sm" style={{ justifySelf: "start" }} onClick={() => { setTab(0); window.scrollTo(0, 0); }}>Go to Today</button>
+            </div>
+          )}
+        </section>
+  
+        <section className="tonal">
+          <h2>All months</h2>
+          {s.months.map((x) => <button key={x.m} className="leader" style={{ background: "none", border: 0, padding: 0, minHeight: 44, textAlign: "left" }} onClick={() => { setSel(x.m); window.scrollTo(0, 0); }}><b>{monthName(x.m)}</b><i /><span>{n1(x.litres)} L · {rs(x.spend)}</span></button>)}
+        </section>
+    </>
+  );
   return (
     <>
       <div className="head"><h1>Months</h1><p className="mu">{m.m === s.months[0].m ? "Latest slip" : "Earlier slip"}</p></div>
-      <article className="receipt" aria-label={`${monthName(m.m)} summary`}>
-        <div className="zig t" />
-        <div className="paper">
-          <svg aria-hidden="true" width="100%" height="100%" style={{ inset: 0, opacity: 0.14, mixBlendMode: "multiply" }}><filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" stitchTiles="stitch" /><feColorMatrix values="0 0 0 0 .3  0 0 0 0 .3  0 0 0 0 .25  0 0 0 .9 0" /></filter><rect width="100%" height="100%" filter="url(#grain)" /></svg>
-          <svg aria-hidden="true" width="124" height="124" viewBox="0 0 124 124" style={{ top: 40, right: 10, transform: "rotate(-14deg)", opacity: 0.2, color: "#1E3A29" }}><circle cx="62" cy="62" r="58" fill="none" stroke="currentColor" strokeWidth="3" /><circle cx="62" cy="62" r="40" fill="none" stroke="currentColor" strokeWidth="1.5" /><defs><path id="ring" d="M62 62 m-49 0 a49 49 0 1 1 98 0 a49 49 0 1 1 -98 0" /></defs><text fontSize="11" fontWeight="700" letterSpacing="2.6" fill="currentColor"><textPath href="#ring">PAID · VERIFIED · PAID · VERIFIED ·</textPath></text><text x="62" y="70" textAnchor="middle" fontSize="21" fontWeight="700" fill="currentColor">PAID</text></svg>
-          <div className="row mono mu"><span>{monthName(m.m).toUpperCase()}</span><span>{m.byVeh.length} {m.byVeh.length === 1 ? "VEHICLE" : "VEHICLES"}</span></div>
-          <div><div className="mu">You spent</div><div className="total">{rs(m.spend)}</div></div>
-          <div className="grid3 stats">
-            <div><b>{n1(m.litres)}</b><span>litres</span></div>
-            <div><b>{m.km ? num(m.km) : "—"}</b><span>{m.km ? "km driven" : "km not added"}</span></div>
-            <div><b>{m.kmpl ? n1(m.kmpl) : "—"}</b><span>km per litre</span></div>
-          </div>
-          {m.rskm ? <p>That's Rs {n1(m.rskm)} for every km.</p> : <p className="mu">Add last month's km to see your cost per km.</p>}
-          <div className="mono" style={{ display: "grid", gap: 7 }}>
-            <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>By vehicle</b>
-            {m.byVeh.map((v) => <div className="leader" key={v.id}><span>{(names[v.id] || "Removed").toUpperCase()} {n1(v.litres)}L{v.km ? ` ${num(v.km)}KM` : ""}</span><i /><b>{num(v.spend)}</b></div>)}
-          </div>
-          <div className="mono" style={{ display: "grid", gap: 7 }}>
-            <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>Paid with</b>
-            {Object.entries(m.byPay).map(([k, v]) => <div className="leader" key={k}><span>{k.toUpperCase()}</span><i /><b>{num(v)}</b></div>)}
-          </div>
-          <div className="tear" />
-          <div className="mono mu" style={{ textAlign: "center", fontSize: 12, letterSpacing: ".04em" }}>KEEP THIS SLIP · THANK YOU</div>
-        </div>
-        <div className="zig b" />
-      </article>
-
-      <section className="dark">
-        <div className="row"><h2>Km per litre</h2><span style={{ fontSize: 13, color: "#C9D8C6" }}>Tap a month</span></div>
-        {chart.length ? (
-          <>
-            <div className="glass" role="status">
-              <b>{monthName(m.m)}</b>
-              <div style={{ fontSize: 14, color: "#E1ECDF" }}>{n1(m.litres)} litres · {m.km ? num(m.km) + " km" : "no km yet"}{cm ? ` · ${n1(cm.kmpl)} km per litre` : ""}</div>
-              {cm && <div style={{ fontSize: 13, color: "#C9D8C6" }}>{Math.abs(cm.kmpl - avg) < 0.05 ? "Right on your average" : `${n1(Math.abs(cm.kmpl - avg))} ${cm.kmpl > avg ? "above" : "below"} your average`}</div>}
-            </div>
-            <div role="group" aria-label="Months">
-              {chart.map((x) => (
-                <button key={x.m} className="bar" aria-pressed={x.m === m.m} aria-label={`${monthName(x.m)}, ${n1(x.kmpl)} km per litre`} onClick={() => setSel(x.m)}>
-                  <span>{new Date(x.m + "-01T00:00:00Z").toLocaleString("en", { month: "short", timeZone: "UTC" })}</span>
-                  <span className="t"><i style={{ width: (x.kmpl / max) * 100 + "%" }} /><u style={{ left: (avg / max) * 100 + "%" }} /></span>
-                  <span>{n1(x.kmpl)}</span>
-                </button>
-              ))}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#C9D8C6" }}><span style={{ width: 18, borderTop: "1.5px dashed rgba(255,255,255,.7)" }} />Your average, {n1(avg)} km per litre</div>
-          </>
-        ) : <p style={{ color: "#C9D8C6" }}>Add last month's km on the Today tab and your km per litre shows up here.</p>}
-      </section>
-
-      <section className="tonal">
-        <h2>All months</h2>
-        {s.months.map((x) => <button key={x.m} className="leader" style={{ background: "none", border: 0, padding: 0, minHeight: 44, textAlign: "left" }} onClick={() => { setSel(x.m); window.scrollTo(0, 0); }}><b>{monthName(x.m)}</b><i /><span>{n1(x.litres)} L · {rs(x.spend)}</span></button>)}
-      </section>
+      <Cols wide={wide} a={receipt} b={<>{more}</>} flat={<>{receipt}{more}</>} />
     </>
   );
 }
@@ -392,7 +434,7 @@ function AddVehicle({ reload, onDone }) {
   );
 }
 
-function Garage({ s, reload }) {
+function Garage({ s, reload, wide }) {
   const [sheet, setSheet] = useState(false);
   const [added, setAdded] = useState(false);
   const [name, setName] = useState("");
@@ -407,9 +449,11 @@ function Garage({ s, reload }) {
     <>
       <h1>Garage</h1>
       {added && <div className="ok" role="status"><div className="top"><Check /><b>Vehicle added to your garage</b></div></div>}
+      <Cols wide={wide} a={<>
       {s.vehicles.map((v) => <VehicleCard key={v.id} v={v} run={run} />)}
       <button className="btn" onClick={() => { setAdded(false); setSheet(true); }}>+ Add vehicle</button>
 
+      </>} b={<>
       <section className="tonal">
         <h2>Payment methods</h2>
         <div className="pills">{s.pay.map((p) => <span key={p.id} className="static">{p.name}<button className="link" style={{ minHeight: 32, marginLeft: 6 }} aria-label={`Remove ${p.name}`} onClick={() => confirm(`Remove ${p.name}? Past fills stay, shown as "Other".`) && run(() => api("pay/" + p.id, "DELETE"))}>×</button></span>)}</div>
@@ -425,6 +469,8 @@ function Garage({ s, reload }) {
         <p className="mu">Signed in as {s.user.username}</p>
         <button className="btn soft" style={{ minHeight: 52, fontSize: 16 }} onClick={async () => { await api("logout", "POST"); reload(); }}>Sign out</button>
       </section>
+
+      </>} />
 
       {sheet && (
         <div className="scrim" onClick={(e) => e.target === e.currentTarget && setSheet(false)}>

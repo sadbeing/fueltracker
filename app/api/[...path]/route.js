@@ -35,7 +35,7 @@ async function state(uid) {
     ...v, oilStatus: oil(v, t),
     askKm: (v.added || "0").slice(0, 7) <= pm && !kms.some((k) => k.vehicle_id === v.id && k.m === pm),
   }));
-  return { user, vehicles, pay, price, today: t, askMonth: pm, fills: fills.slice(0, 40), months: months(fills, kms, pay), push: vapid ? process.env.VAPID_PUBLIC : null };
+  return { user, vehicles, pay, price, today: t, askMonth: pm, fills: fills.slice(0, 400), months: months(fills, kms, pay), push: vapid ? process.env.VAPID_PUBLIC : null };
 }
 
 const owns = async (uid, id) => (await q("select id from vehicles where id=$1 and user_id=$2", [id, uid]))[0];
@@ -106,10 +106,14 @@ export async function POST(req, { params }) {
     const litres = num(body.litres);
     if (!litres) return bad("Enter litres");
     const [veh] = await q("select fuel from vehicles where id=$1", [v.id]);
-    const pr = num(body.price) || (await latestPrice())?.[veh.fuel];
+    const t = today();
+    const d = DATE.test(body.d) && body.d <= t ? body.d : t; // never in the future; default today
+    // earlier date: use the price we stored on/before that day, else today's
+    const [old] = d < t ? await q("select petrol, diesel from prices where d<=$1 order by d desc limit 1", [d]) : [];
+    const pr = num(body.price) || old?.[veh.fuel] || (await latestPrice())?.[veh.fuel];
     if (!pr) return bad("Fuel price isn't available right now. Enter the price per litre.");
     const pay = (await q("select id from pay where id=$1 and user_id=$2", [body.pay_id, uid]))[0];
-    const [nf] = await q("insert into fills(user_id,vehicle_id,d,litres,price,pay_id) values($1,$2,$3,$4,$5,$6) returning id", [uid, v.id, DATE.test(body.d) ? body.d : today(), litres, pr, pay?.id ?? null]);
+    const [nf] = await q("insert into fills(user_id,vehicle_id,d,litres,price,pay_id) values($1,$2,$3,$4,$5,$6) returning id", [uid, v.id, d, litres, pr, pay?.id ?? null]);
     return out({ ok: true, id: nf.id });
   }
   if (a === "km") {
