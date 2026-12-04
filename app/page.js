@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { CATALOG } from "@/lib/cars";
+import { period, span, updates, addDays } from "@/lib/eco";
 
 async function api(path, method = "GET", body) {
   const r = await fetch("/api/" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -9,6 +10,7 @@ async function api(path, method = "GET", body) {
   return j;
 }
 const num = (x) => Math.round(x).toLocaleString("en-PK");
+const n2 = (x) => (Math.round(x * 100) / 100).toLocaleString("en-PK");
 const n1 = (x) => (Math.round(x * 10) / 10).toLocaleString("en-PK");
 const rs = (x) => "Rs " + num(x);
 const monthName = (m) => new Date(m + "-01T00:00:00Z").toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -138,7 +140,7 @@ function Home({ s, reload, wide }) {
       ))}
     </div>
   );
-  const asks = vehicles.filter((x) => x.askKm).map((x) => <AskKm key={x.id} v={x} m={s.askMonth} reload={reload} />);
+  const asks = <Mileage s={s} v={v} reload={reload} />;
   const fill = <FillForm s={s} v={v} reload={reload} />, oil = <OilCard v={v} reload={reload} />, recent = <Recent s={s} reload={reload} />;
   return (
     <>
@@ -148,25 +150,52 @@ function Home({ s, reload, wide }) {
   );
 }
 
-function AskKm({ v, m, reload }) {
-  const [km, setKm] = useState("");
+const LEVELS = [[0, "Empty"], [0.25, "¼"], [0.5, "½"], [0.75, "¾"], [1, "Full"]];
+function TankLevel({ value, onChange, label }) {
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <span className="mu">{label}</span>
+      <div className="pills" role="group" aria-label={label}>
+        {LEVELS.map(([n, l]) => <button type="button" key={n} className="pill" style={{ minWidth: 52, padding: "0 12px" }} aria-pressed={value === n} onClick={() => onChange(value === n ? null : n)}>{l}</button>)}
+      </div>
+    </div>
+  );
+}
+
+function Mileage({ s, v, reload }) {
+  const mine = s.readings.filter((r) => r.vehicle_id === v.id);
+  const last = mine[0];
+  const ago = last ? Math.round((Date.parse(s.today) - Date.parse(last.d)) / 864e5) : null;
+  const [odo, setOdo] = useState("");
+  const [d, setD] = useState(s.today);
+  const [level, setLevel] = useState(null);
   const [done, setDone] = useState(false);
   const [err, run] = useAction(reload);
   return (
     <section className="tonal">
-      {done ? (
-        <div className="row" style={{ justifyContent: "flex-start", alignItems: "center", minHeight: 44 }}><Check /><div><b>{monthName(m).split(" ")[0]} km saved</b><p className="mu">{km} km on the {v.model}. See your average in Months.</p></div></div>
-      ) : (
-        <form style={{ display: "grid", gap: 10 }} onSubmit={async (e) => { e.preventDefault(); if (await run(() => api("km", "POST", { vehicle_id: v.id, m, km }))) setDone(true); }}>
-          <h2 style={{ fontSize: 19, lineHeight: 1.25 }}>How far did you drive the {vname(v)} in {monthName(m).split(" ")[0]}?</h2>
-          <p className="mu">Add it once a month to see your km per litre.</p>
-          <div style={{ display: "flex", gap: 10 }}>
-            <input aria-label="Kilometres driven" type="number" inputMode="decimal" min="0" placeholder="Kilometres" value={km} onChange={(e) => setKm(e.target.value)} required />
-            <button className="btn sm">Save km</button>
-          </div>
-          {err && <p className="err" role="alert">{err}</p>}
-        </form>
-      )}
+      <div className="row" style={{ alignItems: "center" }}>
+        <h2>Mileage</h2>
+        {last == null ? <span className="tag mid">Start tracking</span> : ago >= 30 ? <span className="tag mid">Update due</span> : <span className="mu">{ago === 0 ? "Updated today" : `Updated ${ago} day${ago === 1 ? "" : "s"} ago`}</span>}
+      </div>
+      <form style={{ display: "grid", gap: 10 }} onSubmit={async (e) => { e.preventDefault(); setDone(false); if (await run(() => api("odo", "POST", { vehicle_id: v.id, odo, d, level }))) { setDone(true); setOdo(""); setD(s.today); setLevel(null); } }}>
+        <div style={{ display: "flex", gap: 10 }}>
+          <input aria-label="Odometer now in km" type="number" inputMode="decimal" min="0" step="any" placeholder={last ? `Now: ${num(v.odo)} km` : "Odometer (km)"} value={odo} onChange={(e) => { setDone(false); setOdo(e.target.value); }} required />
+          <button className="btn sm">Save</button>
+        </div>
+        <TankLevel label="Fuel left in tank (optional)" value={level} onChange={setLevel} />
+        <details>
+          <summary>Reading from another day?</summary>
+          <label>Date<input type="date" value={d} max={s.today} onChange={(e) => setD(e.target.value || s.today)} /></label>
+        </details>
+        {done && <p role="status" className="mu" style={{ color: "#245233", fontWeight: 600 }}>Mileage saved</p>}
+        {err && <p className="err" role="alert">{err}</p>}
+      </form>
+      {mine.slice(0, 3).map((r) => (
+        <div key={r.id} className="row mu" style={{ fontSize: 13 }}>
+          <span>{num(r.odo)} km · {r.d === s.today ? "Today" : day(r.d)}{r.level != null ? ` · tank ${LEVELS.find(([n]) => n === r.level)?.[1] ?? Math.round(r.level * 100) + "%"}` : ""}</span>
+          <button className="link" style={{ minHeight: 32 }} onClick={() => confirm("Delete this reading?") && run(() => api("odo/" + r.id, "DELETE"))}>Delete</button>
+        </div>
+      ))}
     </section>
   );
 }
@@ -175,38 +204,41 @@ function FillForm({ s, v, reload }) {
   const { pay, price, fills } = s;
   const cap = tankOf(v), p = price?.[v.fuel];
   const [pid, setPid] = useState(fills[0]?.pay_id ?? pay[0]?.id);
-  const [litres, setLitres] = useState(10);
+  const [lraw, setLraw] = useState(10);
+  const [level, setLevel] = useState(1);
+  const [odo, setOdo] = useState("");
   const [custom, setCustom] = useState("");
   const [d, setD] = useState(s.today);
   const [saved, setSaved] = useState(null);
   const [ferr, setFerr] = useState("");
   const [err, run] = useAction(reload);
+  const litres = Math.max(0, +lraw || 0);
   const unit = +custom || p || 0;
   const total = Math.round(litres * unit);
   const shown = useTween(total);
-  const set = (n) => { setSaved(null); setLitres(Math.min(cap, Math.max(0, Math.round(n * 2) / 2))); };
+  const set = (n) => { setSaved(null); setLraw(Math.round(Math.max(0, n) * 100) / 100); };
   const quick = [5, 10, 20, 30].filter((n) => n < cap).concat(cap);
   return (
     <form className="raised" onSubmit={async (e) => {
       e.preventDefault();
       setFerr("");
       try {
-        const r = await api("fill", "POST", { vehicle_id: v.id, litres, pay_id: pid, price: custom, d });
-        setSaved({ id: r.id, litres, total, d, pay: pay.find((x) => x.id === pid)?.name });
+        const r = await api("fill", "POST", { vehicle_id: v.id, litres, pay_id: pid, price: custom, d, odo, level: odo ? level : "" });
+        setOdo(""); setSaved({ id: r.id, litres, total, d, pay: pay.find((x) => x.id === pid)?.name });
         await reload();
       } catch (x) { setFerr(x.message); }
     }}>
       <h2>Add fuel</h2>
       <div className="step">
         <button type="button" aria-label="One litre less" onClick={() => set(litres - 1)}>−</button>
-        <div style={{ minWidth: 0, textAlign: "center" }}><div className="lit">{litres.toFixed(1)}</div><div className="mu">litres of {v.fuel}</div></div>
+        <div style={{ minWidth: 0, textAlign: "center" }}><input className="lit" type="number" inputMode="decimal" step="any" min="0" max="500" aria-label="Litres" value={lraw} onChange={(e) => { setSaved(null); setLraw(e.target.value); }} onBlur={() => setLraw(litres)} /><div className="mu">litres of {v.fuel}</div></div>
         <button type="button" className="plus" aria-label="One litre more" onClick={() => set(litres + 1)}>+</button>
       </div>
       <div>
         <div className="gauge">
           <div className="base" />
-          <div className="fill" style={{ width: `calc((100% - 24px) * ${litres / cap})`, overflow: "hidden" }} />
-          <input className="dial" type="range" min="0" max={cap} step="0.5" value={litres} onChange={(e) => set(+e.target.value)} aria-label="Litres" />
+          <div className="fill" style={{ width: `calc((100% - 24px) * ${Math.min(1, litres / cap)})`, overflow: "hidden" }} />
+          <input className="dial" type="range" min="0" max={cap} step="0.1" value={Math.min(cap, litres)} onChange={(e) => set(+e.target.value)} aria-label="Litres" />
         </div>
         <div className="ticks"><span>0</span><span>{Math.round(cap / 2)}</span><span>{cap} L tank</span></div>
       </div>
@@ -220,7 +252,11 @@ function FillForm({ s, v, reload }) {
           {pay.map((m) => <button type="button" key={m.id} className="pill" aria-pressed={m.id === pid} onClick={() => setPid(m.id)}>{m.name}</button>)}
         </div>
       </div>
-      <label className="when">Date of fill<input type="date" value={d} max={s.today} onChange={(e) => setD(e.target.value || s.today)} required /></label>
+      <div className="grid2">
+        <label className="when">Date of fill<input type="date" value={d} max={s.today} onChange={(e) => setD(e.target.value || s.today)} required /></label>
+        <label>Odometer (optional)<input type="number" inputMode="decimal" step="any" min="0" placeholder="km" value={odo} onChange={(e) => setOdo(e.target.value)} /></label>
+      </div>
+      {odo !== "" && <TankLevel label="Tank level after filling" value={level} onChange={setLevel} />}
       <details>
         <summary>Pump price different? Change it</summary>
         <label>Price per litre (Rs)<input type="number" inputMode="decimal" step="0.01" min="0" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={p ?? ""} /></label>
@@ -228,10 +264,10 @@ function FillForm({ s, v, reload }) {
       {(ferr || err) && <p className="err" role="alert">{ferr || err}</p>}
       {saved ? (
         <div className="ok" role="status">
-          <div className="top"><Check s={32} /><div><b>Fuel added</b><p className="mu" style={{ color: "#3E4F44" }}>{saved.d === s.today ? "Today" : day(saved.d)} · {saved.litres.toFixed(1)} L of {v.fuel} · {rs(saved.total)}{saved.pay ? ` · ${saved.pay}` : ""}</p></div></div>
+          <div className="top"><Check s={32} /><div><b>Fuel added</b><p className="mu" style={{ color: "#3E4F44" }}>{saved.d === s.today ? "Today" : day(saved.d)} · {n2(saved.litres)} L of {v.fuel} · {rs(saved.total)}{saved.pay ? ` · ${saved.pay}` : ""}</p></div></div>
           <div className="grid2">
             <button type="button" className="btn soft sm" onClick={async () => { await run(() => api("fill/" + saved.id, "DELETE")); setSaved(null); }}>Undo</button>
-            <button type="button" className="btn sm" onClick={() => { setSaved(null); setLitres(0); setD(s.today); }}>Add more fuel</button>
+            <button type="button" className="btn sm" onClick={() => { setSaved(null); setLraw(""); setD(s.today); }}>Add more fuel</button>
           </div>
         </div>
       ) : <button className="btn" disabled={!litres}>Add fuel</button>}
@@ -285,7 +321,7 @@ function Recent({ s, reload }) {
       {s.fills.slice(0, 8).map((f) => (
         <div key={f.id}>
           <div className="leader"><b>{f.d === s.today ? "Today" : day(f.d)} · {names[f.vehicle_id]}</b><i /><b>{rs(f.litres * f.price)}</b></div>
-          <div className="row mu" style={{ fontSize: 13 }}><span>{n1(f.litres)} litres · {pays[f.pay_id] || "Other"}</span><button className="link" style={{ minHeight: 32 }} onClick={() => confirm("Delete this fill?") && run(() => api("fill/" + f.id, "DELETE"))}>Delete</button></div>
+          <div className="row mu" style={{ fontSize: 13 }}><span>{n2(f.litres)} litres · {pays[f.pay_id] || "Other"}</span><button className="link" style={{ minHeight: 32 }} onClick={() => confirm("Delete this fill?") && run(() => api("fill/" + f.id, "DELETE"))}>Delete</button></div>
         </div>
       ))}
     </section>
@@ -297,10 +333,6 @@ function Months({ s, setTab, wide }) {
   if (!s.months.length) return <><h1>Months</h1><div className="empty">Add a fill-up and your monthly slip shows up here.</div></>;
   const m = s.months.find((x) => x.m === sel) || s.months[0];
   const names = Object.fromEntries(s.vehicles.map((v) => [v.id, vname(v)]));
-  const chart = s.months.filter((x) => x.kmpl).slice(0, 6).reverse();
-  const avg = chart.length ? chart.reduce((a, x) => a + x.kmpl, 0) / chart.length : 0;
-  const max = Math.max(1, ...chart.map((x) => x.kmpl)) * 1.15;
-  const cm = chart.find((x) => x.m === m.m);
   const pays = Object.fromEntries(s.pay.map((p) => [p.id, p.name]));
   const byDay = {};
   s.fills.filter((f) => f.d.startsWith(m.m)).forEach((f) => (byDay[f.d] ||= []).push(f));
@@ -315,10 +347,10 @@ function Months({ s, setTab, wide }) {
         <div><div className="mu">You spent</div><div className="total">{rs(m.spend)}</div></div>
         <div className="grid3 stats">
           <div><b>{n1(m.litres)}</b><span>litres</span></div>
-          <div><b>{m.km ? num(m.km) : "—"}</b><span>{m.km ? "km driven" : "km not added"}</span></div>
+          <div><b>{m.km ? num(m.km) : "—"}</b><span>{m.km ? "km driven" : "km not tracked"}</span></div>
           <div><b>{m.kmpl ? n1(m.kmpl) : "—"}</b><span>km per litre</span></div>
         </div>
-        {m.rskm ? <p>That's Rs {n1(m.rskm)} for every km.</p> : <p className="mu">Add last month's km to see your cost per km.</p>}
+        {m.rskm ? <p>That's Rs {n1(m.rskm)} for every km.</p> : <p className="mu">Add your mileage to see your cost per km.</p>}
         <div className="mono" style={{ display: "grid", gap: 7 }}>
           <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>By vehicle</b>
           {m.byVeh.map((v) => <div className="leader" key={v.id}><span>{(names[v.id] || "Removed").toUpperCase()} {n1(v.litres)}L{v.km ? ` ${num(v.km)}KM` : ""}</span><i /><b>{num(v.spend)}</b></div>)}
@@ -340,40 +372,13 @@ function Months({ s, setTab, wide }) {
           {dayRows.length ? dayRows.map(([dd, list]) => (
             <div key={dd} className="dayrow">
               <div className="leader"><b>{dd === s.today ? "Today" : day(dd)}</b><i /><b>{rs(list.reduce((a, f) => a + f.litres * f.price, 0))}</b></div>
-              {list.map((f) => <div key={f.id} className="mu" style={{ fontSize: 13 }}>{names[f.vehicle_id] || "Removed vehicle"} · {n1(f.litres)} L · {pays[f.pay_id] || "Other"}</div>)}
+              {list.map((f) => <div key={f.id} className="mu" style={{ fontSize: 13 }}>{names[f.vehicle_id] || "Removed vehicle"} · {n2(f.litres)} L · {pays[f.pay_id] || "Other"}</div>)}
             </div>
           )) : <p className="mu">No fills in this month.</p>}
         </section>
   
-        <section className="dark">
-          <div className="row"><h2>Km per litre</h2>{chart.length > 0 && <span style={{ fontSize: 13, color: "#C9D8C6" }}>Tap a month</span>}</div>
-          {chart.length ? (
-            <>
-              <div className="glass" role="status">
-                <b>{monthName(m.m)}</b>
-                <div style={{ fontSize: 14, color: "#E1ECDF" }}>{n1(m.litres)} litres · {m.km ? num(m.km) + " km" : "no km yet"}{cm ? ` · ${n1(cm.kmpl)} km per litre` : ""}</div>
-                {cm && <div style={{ fontSize: 13, color: "#C9D8C6" }}>{Math.abs(cm.kmpl - avg) < 0.05 ? "Right on your average" : `${n1(Math.abs(cm.kmpl - avg))} ${cm.kmpl > avg ? "above" : "below"} your average`}</div>}
-              </div>
-              <div role="group" aria-label="Months">
-                {chart.map((x) => (
-                  <button key={x.m} className="bar" aria-pressed={x.m === m.m} aria-label={`${monthName(x.m)}, ${n1(x.kmpl)} km per litre`} onClick={() => setSel(x.m)}>
-                    <span>{new Date(x.m + "-01T00:00:00Z").toLocaleString("en", { month: "short", timeZone: "UTC" })}</span>
-                    <span className="t"><i style={{ width: (x.kmpl / max) * 100 + "%" }} /><u style={{ left: (avg / max) * 100 + "%" }} /></span>
-                    <span>{n1(x.kmpl)}</span>
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#C9D8C6" }}><span style={{ width: 18, borderTop: "1.5px dashed rgba(255,255,255,.7)" }} />Your average, {n1(avg)} km per litre</div>
-            </>
-          ) : (
-            <div style={{ display: "grid", gap: 10, color: "#C9D8C6" }}>
-              <p style={{ color: "#fff" }}>How far does your car or bike go on one litre? That is km driven divided by litres filled.</p>
-              <p>To work it out we need the km you drove in a month. The Today tab asks "How far did you drive…?" once a month. Enter it there and one bar per month shows up here.</p>
-              <button className="btn glass sm" style={{ justifySelf: "start" }} onClick={() => { setTab(0); window.scrollTo(0, 0); }}>Go to Today</button>
-            </div>
-          )}
-        </section>
-  
+      <Economy s={s} setTab={setTab} />
+
         <section className="tonal">
           <h2>All months</h2>
           {s.months.map((x) => <button key={x.m} className="leader" style={{ background: "none", border: 0, padding: 0, minHeight: 44, textAlign: "left" }} onClick={() => { setSel(x.m); window.scrollTo(0, 0); }}><b>{monthName(x.m)}</b><i /><span>{n1(x.litres)} L · {rs(x.spend)}</span></button>)}
@@ -385,6 +390,51 @@ function Months({ s, setTab, wide }) {
       <div className="head"><h1>Months</h1><p className="mu">{m.m === s.months[0].m ? "Latest slip" : "Earlier slip"}</p></div>
       <Cols wide={wide} a={receipt} b={<>{more}</>} flat={<>{receipt}{more}</>} />
     </>
+  );
+}
+
+const PERIODS = [["last", "Last update"], ["this", "This month"], ["prev", "Last month"], ["90", "90 days"], ["all", "All"], ["custom", "Custom"]];
+function Economy({ s, setTab }) {
+  const withData = s.vehicles.find((v) => s.readings.some((r) => r.vehicle_id === v.id));
+  const [vid, setVid] = useState((withData || s.vehicles[0])?.id);
+  const [key, setKey] = useState("last");
+  const [cf, setCf] = useState(addDays(s.today, -29)), [ct, setCt] = useState(s.today);
+  const v = s.vehicles.find((x) => x.id === vid) || s.vehicles[0];
+  if (!v) return null;
+  const rd = s.readings.filter((r) => r.vehicle_id === v.id), fl = s.fills.filter((f) => f.vehicle_id === v.id);
+  const range = key === "custom" ? [cf, ct] : period(key, s.today, rd, fl, tankOf(v));
+  const cap = tankOf(v);
+  const r = range ? span(rd, fl, range[0], range[1], cap) : null;
+  const bars = updates(rd, fl, cap).slice(-6);
+  const max = Math.max(1, ...bars.map((x) => x.kmpl), r?.kmpl || 0) * 1.15;
+  return (
+    <section className="dark eco">
+      <div className="row"><h2>Km per litre</h2></div>
+      {s.vehicles.length > 1 && <div className="pills" role="group" aria-label="Vehicle">{s.vehicles.map((x) => <button key={x.id} className="chipbtn" aria-pressed={x.id === v.id} onClick={() => setVid(x.id)}>{x.plate || x.model}</button>)}</div>}
+      <div className="pills" role="group" aria-label="Period">{PERIODS.map(([k, l]) => <button key={k} className="chipbtn" aria-pressed={k === key} onClick={() => setKey(k)}>{l}</button>)}</div>
+      {key === "custom" && <div className="grid2"><input className="gin" type="date" aria-label="From" value={cf} max={ct} onChange={(e) => setCf(e.target.value)} /><input className="gin" type="date" aria-label="To" value={ct} min={cf} max={s.today} onChange={(e) => setCt(e.target.value)} /></div>}
+      {rd.length ? (
+        <>
+          <div className="glass big">
+            <div className="rate">{r?.kmpl ? n1(r.kmpl) : "—"}</div>
+            <div className="eco3"><span><b>{r ? num(r.km) : "—"}</b> km</span><span><b>{r ? n2(r.litres) : "—"}</b> L</span>{r && <span className="mono">{day(r.from)} – {day(r.to)}</span>}</div>
+          </div>
+          {bars.length > 0 && (
+            <div role="img" aria-label="Km per litre between mileage updates">
+              {bars.map((x) => (
+                <div key={x.d} className="bar" style={{ cursor: "default" }}>
+                  <span>{day(x.d).slice(4)}</span>
+                  <span className="t"><i style={{ width: (x.kmpl / max) * 100 + "%" }} />{r?.kmpl && <u style={{ left: (r.kmpl / max) * 100 + "%" }} />}</span>
+                  <span>{n1(x.kmpl)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="glass big"><div className="rate">—</div><button className="btn glass sm" style={{ justifySelf: "start" }} onClick={() => { setTab(0); window.scrollTo(0, 0); }}>+ Add mileage</button></div>
+      )}
+    </section>
   );
 }
 

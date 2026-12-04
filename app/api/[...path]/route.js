@@ -4,6 +4,7 @@ import { q } from "@/lib/db";
 import { setSession, clearSession, sessionId } from "@/lib/auth";
 import { latestPrice, refreshPrice, today } from "@/lib/price";
 import { oil, months } from "@/lib/stats";
+import { monthEco } from "@/lib/eco";
 
 const out = (d, status = 200) => Response.json(d, { status });
 const bad = (msg, status = 400) => out({ error: msg }, status);
@@ -23,19 +24,32 @@ async function push(uid, payload) {
   }
 }
 
+// Log an odometer reading. Returns an error message, or null when saved.
+async function addReading(v, d, odo, level = null) {
+  const rs = await q("select d, odo from odo where vehicle_id=$1", [v.id]);
+  const lo = rs.filter((r) => r.d < d).reduce((m, r) => Math.max(m, r.odo), -1);
+  const hi = rs.filter((r) => r.d > d).reduce((m, r) => Math.min(m, r.odo), Infinity);
+  if (odo < lo) return `That is lower than your earlier reading of ${Math.round(lo)} km.`;
+  if (odo > hi) return `That is higher than your later reading of ${Math.round(hi)} km.`;
+  await q("insert into odo(vehicle_id,d,odo,level) values($1,$2,$3,$4)", [v.id, d, odo, level]);
+  await syncOdo(v.id);
+  return null;
+}
+const lvl = (x) => (x !== "" && x != null && +x >= 0 && +x <= 1 ? +x : null);
+const syncOdo = (id) => q("update vehicles set odo=coalesce((select odo from odo where vehicle_id=$1 order by d desc, id desc limit 1), odo) where id=$1", [id]);
+
 async function state(uid) {
-  const t = today(), pm = prevMonth(t);
+  const t = today();
   const [user] = await q("select id, username from users where id=$1", [uid]);
   const vs = await q("select * from vehicles where user_id=$1 order by id", [uid]);
   const pay = await q("select id, name from pay where user_id=$1 order by id", [uid]);
   const fills = await q("select * from fills where user_id=$1 order by d desc, id desc", [uid]);
-  const kms = vs.length ? await q("select * from kms where vehicle_id = any($1::int[])", [vs.map((v) => v.id)]) : [];
+  const readings = vs.length ? await q("select id, vehicle_id, d, odo, level from odo where vehicle_id = any($1::int[]) order by d desc, id desc", [vs.map((v) => v.id)]) : [];
   const price = await latestPrice();
   const vehicles = vs.map((v) => ({
     ...v, oilStatus: oil(v, t),
-    askKm: (v.added || "0").slice(0, 7) <= pm && !kms.some((k) => k.vehicle_id === v.id && k.m === pm),
   }));
-  return { user, vehicles, pay, price, today: t, askMonth: pm, fills: fills.slice(0, 400), months: months(fills, kms, pay), push: vapid ? process.env.VAPID_PUBLIC : null };
+  return { user, vehicles, pay, price, today: t, fills: fills.slice(0, 400), readings, months: monthEco(months(fills, [], pay), vs, readings, fills, t), push: vapid ? process.env.VAPID_PUBLIC : null };
 }
 
 const owns = async (uid, id) => (await q("select id from vehicles where id=$1 and user_id=$2", [id, uid]))[0];
@@ -54,7 +68,7 @@ export async function GET(req, { params }) {
         await q("update vehicles set last_push=$1 where id=$2", [t, v.id]);
       }
       if (t.endsWith("-01") && (v.added || "0").slice(0, 7) <= pm)
-        await push(v.user_id, { title: `${v.make} ${v.model}`, body: "How many km did you drive last month?", tag: "km" + v.id });
+        await push(v.user_id, { title: `${v.make} ${v.model}`, body: "New month. Add your odometer reading to keep your km per litre up to date.", tag: "km" + v.id });
     }
     return out({ ok: true });
   }
@@ -113,8 +127,18 @@ export async function POST(req, { params }) {
     const pr = num(body.price) || old?.[veh.fuel] || (await latestPrice())?.[veh.fuel];
     if (!pr) return bad("Fuel price isn't available right now. Enter the price per litre.");
     const pay = (await q("select id from pay where id=$1 and user_id=$2", [body.pay_id, uid]))[0];
+    const odo = body.odo === "" || body.odo == null ? null : num(body.odo);
+    if (body.odo !== "" && body.odo != null && odo === null) return bad("Enter the odometer as a number");
+    if (odo !== null) { const e = await addReading(v, d, odo, lvl(body.level)); if (e) return bad(e); }
     const [nf] = await q("insert into fills(user_id,vehicle_id,d,litres,price,pay_id) values($1,$2,$3,$4,$5,$6) returning id", [uid, v.id, d, litres, pr, pay?.id ?? null]);
     return out({ ok: true, id: nf.id });
+  }
+  if (a === "odo") {
+    const v = await owns(uid, body.vehicle_id), odo = num(body.odo), t = today();
+    if (!v || odo === null) return bad("Enter the odometer reading");
+    const d = DATE.test(body.d) && body.d <= t ? body.d : t;
+    const e = await addReading(v, d, odo, lvl(body.level));
+    return e ? bad(e) : out({ ok: true });
   }
   if (a === "km") {
     const v = await owns(uid, body.vehicle_id), km = num(body.km);
@@ -157,10 +181,15 @@ export async function DELETE(req, { params }) {
   const uid = await sessionId();
   if (!uid) return bad("Sign in first", 401);
   if (a === "fill") await q("delete from fills where id=$1 and user_id=$2", [id, uid]);
+  else if (a === "odo") {
+    const [r] = await q("select o.vehicle_id from odo o join vehicles v on v.id=o.vehicle_id where o.id=$1 and v.user_id=$2", [id, uid]);
+    if (r) { await q("delete from odo where id=$1", [id]); await syncOdo(r.vehicle_id); }
+  }
   else if (a === "pay") await q("delete from pay where id=$1 and user_id=$2", [id, uid]); // old fills keep the price, show as "Other"
   else if (a === "vehicle" && (await owns(uid, id))) {
     await q("delete from fills where vehicle_id=$1", [id]);
     await q("delete from kms where vehicle_id=$1", [id]);
+    await q("delete from odo where vehicle_id=$1", [id]);
     await q("delete from vehicles where id=$1", [id]);
   } else return bad("not found", 404);
   return out({ ok: true });
