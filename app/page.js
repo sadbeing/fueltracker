@@ -358,6 +358,9 @@ function Months({ s, wide }) {
   const mf = s.fills.filter((f) => f.d.startsWith(m.m)).sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : b.id - a.id));
   const coL = mf.filter(co).reduce((a, f) => a + f.litres, 0);
   const mine = mf.filter((f) => !co(f)), mineL = mine.reduce((a, f) => a + f.litres, 0), mineRs = mine.reduce((a, f) => a + f.litres * f.price, 0);
+  const litresBy = {};
+  for (const f of mf) { const k = pays[f.pay_id] || "Other"; litresBy[k] = (litresBy[k] || 0) + f.litres; }
+  const mineOf = (mm) => s.fills.filter((f) => f.d.startsWith(mm) && !co(f)).reduce((a, f) => a + f.litres, 0);
   const coOf = (mm) => s.fills.filter((f) => f.d.startsWith(mm) && co(f)).reduce((a, f) => a + f.litres, 0);
   const receipt = (
     <article className="receipt" aria-label={`${monthName(m.m)} summary`}>
@@ -372,12 +375,12 @@ function Months({ s, wide }) {
           <div><b>{m.km ? num(m.km) : "—"}</b><span>{m.km ? "km driven" : "km not tracked"}</span></div>
           <div><b>{m.kmpl ? n1(m.kmpl) : "—"}</b><span>km per litre</span></div>
         </div>
-        {(allow > 0 || coL > 0) && (
-          <div style={{ display: "grid", gap: 8 }}>
-            {allow > 0 && <><div className="leader"><span>Company litres left</span><i /><b>{n1(Math.max(0, allow - coL))} of {num(allow)} L</b></div><div className="prog" role="img" aria-label={`${n1(coL)} of ${num(allow)} litres used`}><i style={{ width: Math.min(100, (coL / allow) * 100) + "%" }} /></div></>}
-            <div className="leader"><span>Paid by me</span><i /><b>{n1(mineL)} L · {rs(mineRs)}</b></div>
-          </div>
-        )}
+        <div style={{ display: "grid", gap: 8 }}>
+          {allow > 0
+            ? <><div className="leader"><span>Company litres used</span><i /><b>{n1(coL)} of {num(allow)} L</b></div><div className="prog" role="img" aria-label={`${n1(coL)} of ${num(allow)} litres used`}><i style={{ width: Math.min(100, (coL / allow) * 100) + "%" }} /></div><div className="leader"><span>Company litres left</span><i /><b>{n1(Math.max(0, allow - coL))} L</b></div></>
+            : <p className="mu">Set your monthly company litres in the Garage tab to see a usage bar.</p>}
+          <div className="leader"><span>Paid by me</span><i /><b>{n1(mineL)} L · {rs(mineRs)}</b></div>
+        </div>
         {m.rskm ? <p>That's Rs {n1(m.rskm)} for every km.</p> : <p className="mu">Add your mileage to see your cost per km.</p>}
         <div className="mono" style={{ display: "grid", gap: 7 }}>
           <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>By vehicle</b>
@@ -385,7 +388,7 @@ function Months({ s, wide }) {
         </div>
         <div className="mono" style={{ display: "grid", gap: 7 }}>
           <b style={{ fontFamily: "var(--font)", fontSize: 15 }}>Paid with</b>
-          {Object.entries(m.byPay).map(([k, v]) => <div className="leader" key={k}><span>{k.toUpperCase()}</span><i /><b>{num(v)}</b></div>)}
+          {Object.entries(m.byPay).map(([k, v]) => <div className="leader" key={k}><span>{k.toUpperCase()} {n1(litresBy[k] || 0)}L</span><i /><b>{num(v)}</b></div>)}
         </div>
         <div className="tear" />
         <div className="mono mu" style={{ textAlign: "center", fontSize: 12, letterSpacing: ".04em" }}>KEEP THIS SLIP · THANK YOU</div>
@@ -407,8 +410,8 @@ function Months({ s, wide }) {
       <section className="tonal">
         <h2>Month history</h2>
         <div className="tw"><table className="tbl">
-          <thead><tr><th>Month</th><th className="r">Total L</th><th className="r">Total Rs</th>{allow > 0 && <th className="r">Company L</th>}</tr></thead>
-          <tbody>{s.months.map((x) => <tr key={x.m} className={x.m === m.m ? "sel" : ""} onClick={() => { setSel(x.m); window.scrollTo(0, 0); }} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setSel(x.m)}><td>{monthName(x.m)}</td><td className="r">{n1(x.litres)}</td><td className="r">{num(x.spend)}</td>{allow > 0 && <td className="r">{n1(coOf(x.m))}</td>}</tr>)}</tbody>
+          <thead><tr><th>Month</th><th className="r">Total L</th><th className="r">Total Rs</th><th className="r">Company L</th><th className="r">Paid by me L</th></tr></thead>
+          <tbody>{s.months.map((x) => <tr key={x.m} className={x.m === m.m ? "sel" : ""} onClick={() => { setSel(x.m); window.scrollTo(0, 0); }} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && setSel(x.m)}><td>{monthName(x.m)}</td><td className="r">{n1(x.litres)}</td><td className="r">{num(x.spend)}</td><td className="r">{n1(coOf(x.m))}</td><td className="r">{n1(mineOf(x.m))}</td></tr>)}</tbody>
         </table></div>
       </section>
     </>
