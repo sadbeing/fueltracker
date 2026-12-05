@@ -439,10 +439,10 @@ function Economy({ s, v }) {
   const [key, setKey] = useState("last");
   const [cf, setCf] = useState(addDays(s.today, -29)), [ct, setCt] = useState(s.today);
   const rd = s.readings.filter((r) => r.vehicle_id === v.id), fl = s.fills.filter((f) => f.vehicle_id === v.id);
-  const range = key === "custom" ? [cf, ct] : period(key, s.today, rd, fl, tankOf(v));
   const cap = tankOf(v);
-  const r = range ? span(rd, fl, range[0], range[1], cap) : null;
-  const bars = updates(rd, fl, cap).slice(-6);
+  const ups = updates(rd, fl, cap), bars = ups.slice(-6);
+  const range = key === "custom" ? [cf, ct] : period(key, s.today, rd, fl, cap);
+  const r = key === "last" ? ups[ups.length - 1] || null : range ? span(rd, fl, range[0], range[1], cap) : null;
   const max = Math.max(1, ...bars.map((x) => x.kmpl), r?.kmpl || 0) * 1.15;
   return (
     <section className="dark eco">
@@ -453,7 +453,7 @@ function Economy({ s, v }) {
         <>
           <div className="glass big">
             <div className="rate">{r?.kmpl ? n1(r.kmpl) : "—"}</div>
-            <div className="eco3"><span><b>{r ? num(r.km) : "—"}</b> km</span><span><b>{r ? n2(r.litres) : "—"}</b> L</span>{r && <span className="mono">{day(r.from)} – {day(r.to)}</span>}</div>
+            <div className="eco3"><span><b>{r ? num(r.km) : "—"}</b> km</span><span><b>{r ? n2(r.litres) : "—"}</b> L</span>{r && <span className="mono">{r.from === r.to ? day(r.to) : `${day(r.from)} – ${day(r.to)}`}</span>}</div>
           </div>
           {bars.length > 0 && (
             <div role="img" aria-label="Km per litre between mileage updates">

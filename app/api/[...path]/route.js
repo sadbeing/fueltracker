@@ -25,13 +25,14 @@ async function push(uid, payload) {
 }
 
 // Log an odometer reading. Returns an error message, or null when saved.
-async function addReading(v, d, odo, level = null) {
+const atOf = (d) => (d === today() ? new Date().toISOString() : d + "T12:00:00.000Z"); // when it happened, so same-day entries keep their order
+async function addReading(v, d, odo, level = null, at = atOf(d)) {
   const rs = await q("select d, odo from odo where vehicle_id=$1", [v.id]);
   const lo = rs.filter((r) => r.d < d).reduce((m, r) => Math.max(m, r.odo), -1);
   const hi = rs.filter((r) => r.d > d).reduce((m, r) => Math.min(m, r.odo), Infinity);
   if (odo < lo) return `That is lower than your earlier reading of ${Math.round(lo)} km.`;
   if (odo > hi) return `That is higher than your later reading of ${Math.round(hi)} km.`;
-  await q("insert into odo(vehicle_id,d,odo,level) values($1,$2,$3,$4)", [v.id, d, odo, level]);
+  await q("insert into odo(vehicle_id,d,odo,level,at) values($1,$2,$3,$4,$5)", [v.id, d, odo, level, at]);
   await syncOdo(v.id);
   return null;
 }
@@ -43,8 +44,8 @@ async function state(uid) {
   const [user] = await q("select id, username, allow from users where id=$1", [uid]);
   const vs = await q("select * from vehicles where user_id=$1 order by id", [uid]);
   const pay = await q("select id, name from pay where user_id=$1 order by id", [uid]);
-  const fills = await q("select * from fills where user_id=$1 order by d desc, id desc", [uid]);
-  const readings = vs.length ? await q("select id, vehicle_id, d, odo, level from odo where vehicle_id = any($1::int[]) order by d desc, id desc", [vs.map((v) => v.id)]) : [];
+  const fills = await q("select *, coalesce(at, d||'T12:00:00.000Z') as at from fills where user_id=$1 order by d desc, id desc", [uid]);
+  const readings = vs.length ? await q("select id, vehicle_id, d, odo, level, coalesce(at, d||'T12:00:00.000Z') as at from odo where vehicle_id = any($1::int[]) order by d desc, id desc", [vs.map((v) => v.id)]) : [];
   const price = await latestPrice();
   const vehicles = vs.map((v) => ({
     ...v, oilStatus: oil(v, t),
@@ -129,8 +130,9 @@ export async function POST(req, { params }) {
     const pay = (await q("select id from pay where id=$1 and user_id=$2", [body.pay_id, uid]))[0];
     const odo = body.odo === "" || body.odo == null ? null : num(body.odo);
     if (body.odo !== "" && body.odo != null && odo === null) return bad("Enter the odometer as a number");
-    if (odo !== null) { const e = await addReading(v, d, odo, lvl(body.level)); if (e) return bad(e); }
-    const [nf] = await q("insert into fills(user_id,vehicle_id,d,litres,price,pay_id) values($1,$2,$3,$4,$5,$6) returning id", [uid, v.id, d, litres, pr, pay?.id ?? null]);
+    const at = atOf(d); // a fill and the reading entered with it share a moment: the fill counts toward that reading
+    if (odo !== null) { const e = await addReading(v, d, odo, lvl(body.level), at); if (e) return bad(e); }
+    const [nf] = await q("insert into fills(user_id,vehicle_id,d,litres,price,pay_id,at) values($1,$2,$3,$4,$5,$6,$7) returning id", [uid, v.id, d, litres, pr, pay?.id ?? null, at]);
     return out({ ok: true, id: nf.id });
   }
   if (a === "allow") {
